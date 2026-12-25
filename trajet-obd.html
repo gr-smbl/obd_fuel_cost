@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10151a">
+<title>Trajet OBD</title>
+<style>
+:root{--bg:#10151a;--card:#1a2229;--line:#2c3740;--txt:#eef3f5;--mut:#9db0ba;--acc:#ffc247;--ok:#6fd6a0;--bad:#ff8f7d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.45 -apple-system,system-ui,sans-serif;padding:calc(12px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));max-width:560px;margin-inline:auto}
+h2{font-size:18px;margin:0 0 10px}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px;font-weight:600}
+button.main{background:var(--acc);color:#1d1503;border-color:var(--acc)}
+button:disabled{opacity:.45}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+nav button[aria-selected=true]{border-color:var(--acc);color:var(--acc)}
+#status{color:var(--mut);min-height:24px;margin:0 0 6px;font-size:15px}
+#status.ok{color:var(--ok)}#status.bad{color:var(--bad)}
+.cost{font-size:clamp(64px,23vw,118px);font-weight:700;line-height:1;letter-spacing:-.04em;color:var(--acc);font-variant-numeric:tabular-nums;margin:14px 0 4px;white-space:nowrap}
+.grid{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line);margin:16px 0}
+.grid div{padding:12px 0;border-bottom:1px solid var(--line)}
+.grid b{display:block;font-size:32px;line-height:1.15;font-variant-numeric:tabular-nums}
+.grid span,.mut{color:var(--mut);font-size:15px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+section[hidden]{display:none}
+.box{background:var(--card);border-radius:14px;padding:16px;margin-bottom:14px}
+label{display:block;margin:10px 0;font-size:15px;color:var(--mut)}
+input,select{display:block;width:100%;margin-top:4px;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:16px;min-height:46px}
+pre{white-space:pre-wrap;word-break:break-all;font-size:13px;max-height:220px;overflow:auto;margin:10px 0 0;color:var(--mut)}
+.trip{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.trip b{color:var(--acc)}
+</style>
+</head>
+<body>
+<nav role="tablist">
+<button role="tab" data-tab="drive" aria-selected="true">Trajet</button>
+<button role="tab" data-tab="hist" aria-selected="false">Historique</button>
+<button role="tab" data-tab="conf" aria-selected="false">Réglages</button>
+</nav>
+<p id="status" role="status">Non connecté</p>
+
+<section id="drive">
+<div class="cost" id="cost">0,00 €</div>
+<div class="mut" id="source">Coût du trajet</div>
+<div class="grid">
+<div><b id="litres">0,00</b><span>litres utilisés</span></div>
+<div><b id="km">0,0</b><span>km parcourus</span></div>
+<div><b id="inst">—</b><span id="instU">L/100 instantané</span></div>
+<div><b id="avg">—</b><span>L/100 moyen</span></div>
+<div><b id="ckm">—</b><span>€ / 100 km</span></div>
+<div><b id="speed">—</b><span>km/h</span></div>
+</div>
+<div class="row"><button class="main" id="connect">Connecter</button><button id="demo">Mode démo</button></div>
+<button id="finish" style="width:100%">Terminer et enregistrer le trajet</button>
+<p class="mut" id="nobt" hidden>Ce navigateur n'a pas accès au Bluetooth. Sur iPhone, ouvre cette page dans Bluefy ; sur Android, dans Chrome. Le mode démo marche partout.</p>
+</section>
+
+<section id="hist" hidden><div class="box"><h2>Trajets enregistrés</h2><div id="trips"></div></div><button id="clear">Effacer l'historique</button></section>
+
+<section id="conf" hidden>
+<div class="box"><h2>Carburant</h2>
+<label>Prix du litre (€)<input id="price" inputmode="decimal"></label>
+<label>Type<select id="fuel"><option value="diesel">Diesel</option><option value="essence">Essence</option></select></label>
+<label>Nombre de cylindres<input id="cyl" inputmode="numeric"></label>
+</div>
+<div class="box"><h2>Mesure du carburant</h2>
+<label>Source<select id="mode">
+<option value="auto">Automatique (PID standard)</option>
+<option value="custom">Requête du calculateur</option>
+<option value="avg">Estimation par consommation moyenne</option></select></label>
+<div id="avgBox"><label>Consommation moyenne (L/100)<input id="avgL" inputmode="decimal"></label></div>
+<div id="customBox">
+<label>Adresse du calculateur<input id="header" autocapitalize="characters"></label>
+<label>Ouverture de session (facultatif)<input id="session" placeholder="ex. 10C0" autocapitalize="characters"></label>
+<label>Requête de lecture (21… ou 22…)<input id="req" autocapitalize="characters"></label>
+<label>Formule, A = 1er octet de donnée<input id="formula" placeholder="ex. (A*256+B)/100" autocapitalize="characters"></label>
+<label>Résultat en<select id="unit"><option value="mm3">mm³ par coup</option><option value="mg">mg par coup</option><option value="lh">L/h</option></select></label>
+<button id="test">Tester la requête</button><pre id="testOut"></pre></div>
+</div>
+<div class="box"><h2>Calibrer au plein</h2>
+<p class="mut">Calculé depuis le dernier plein : <b id="tank">0,00</b> L. Fais deux pleins complets et saisis les litres du second.</p>
+<label>Litres à la pompe<input id="pump" inputmode="decimal"></label>
+<div class="row"><button id="calib">Calibrer</button><button id="resetTank">Je viens de faire le plein</button></div>
+<label>Facteur de correction<input id="factor" inputmode="decimal"></label></div>
+<div class="box"><h2>Journal du lecteur</h2><pre id="log">Vide</pre></div>
+</section>
+
+<script>
+'use strict';
+/* ---------- Calculs et décodage ---------- */
+const Core={
+ num(s){const n=parseFloat(String(s).replace(',','.'));return Number.isFinite(n)?n:NaN},
+ // Rend les octets d'une réponse ELM327 commençant par `prefix`, ou null.
+ bytes(raw,prefix){
+  const lines=raw.toUpperCase().replace(/>/g,'').split(/[\r\n]+/).map(l=>l.replace(/\s/g,'')).filter(Boolean);
+  let multi='',len=0;const single=[];
+  for(const l of lines){
+   if(/^[0-9A-F]:/.test(l))multi+=l.slice(2);
+   else if(/^[0-9A-F]{3}$/.test(l))len=parseInt(l,16);
+   else if(/^[0-9A-F]+$/.test(l)&&l.length%2===0)single.push(l);
+  }
+  if(multi)single.unshift(len?multi.slice(0,len*2):multi);
+  const hit=single.find(l=>l.startsWith(prefix));
+  return hit?hit.slice(prefix.length).match(/../g)?.map(h=>parseInt(h,16))||[]:null;
+ },
+ prefix(req){req=req.toUpperCase();const s=(parseInt(req.slice(0,2),16)+0x40).toString(16).toUpperCase();return s+req.slice(2,req.startsWith('22')?6:4)},
+ supported(raw,base){
+  const out=new Set(),p='41'+base.toString(16).padStart(2,'0').toUpperCase();
+  for(const l of raw.split(/[\r\n]+/)){const b=Core.bytes(l,p);if(b)for(let i=0;i<32;i++)if((b[i>>3]||0)&(128>>(i%8)))out.add(base+i+1)}
+  return out;
+ },
+ formula(f,b){
+  f=f.toUpperCase().replace(/,/g,'.');
+  if(!f||!/^[0-9A-Z.+\-*/() ]+$/.test(f)||/[A-Z]{2}|[A-Z]\d|\d[A-Z]/.test(f))throw Error('Formule invalide');
+  let missing=false;
+  const e=f.replace(/[A-Z]/g,c=>{const v=b[c.charCodeAt(0)-65];if(v===undefined)missing=true;return v??0});
+  if(missing)throw Error('Réponse trop courte pour la formule');
+  const v=Function('return ('+e+')')();if(!Number.isFinite(v))throw Error('Résultat invalide');return v;
+ },
+ safe(req){return /^(21[0-9A-F]{2}|22[0-9A-F]{4})$/i.test(req)},
+ toLh(v,unit,rpm,cyl,fuel){
+  if(unit==='lh')return v;
+  const mm3=unit==='mg'?v/(fuel==='diesel'?0.835:0.745):v;
+  return mm3*rpm*(cyl/2)*60/1e6;
+ }
+};
+
+/* ---------- État ---------- */
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{return JSON.parse(localStorage.getItem('obd.'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('obd.'+k,JSON.stringify(v))}catch{}}};
+const cfg=Object.assign({price:1.70,fuel:'diesel',cyl:4,mode:'auto',avgL:5.5,header:'7E0',session:'',req:'',formula:'',unit:'mm3',factor:1},store.get('cfg',{}));
+const fresh=()=>({start:Date.now(),L:0,km:0,est:false});
+let trip=store.get('trip',null)||fresh(),trips=store.get('trips',[]),tank=store.get('tank',0);
+let live={v:null,lh:null},last=null,running=null,runId=0,elm=null,pids=new Set(),lock=null,saved=0;
+const fr=(n,d)=>n.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d});
+function status(t,c=''){$('status').textContent=t;$('status').className=c}
+const logs=[];function log(t){logs.push(t);if(logs.length>60)logs.shift();$('log').textContent=logs.join('\n')}
+
+function sample(v,lh,est){
+ const t=performance.now();
+ if(last){const h=(t-last.t)/3.6e6;
+  if(h<5/3600){ // au-delà de 5 s sans mesure, on n'invente rien
+   if(v!=null&&last.v!=null)trip.km+=(v+last.v)/2*h;
+   if(lh!=null&&last.lh!=null){const l=(lh+last.lh)/2*h;trip.L+=l;if(est)trip.est=true;else if(running==='obd')tank+=l/cfg.factor}
+  }}
+ last={t,v,lh};live={v,lh};
+ if(running==='obd'&&t-saved>3000){saved=t;store.set('trip',trip);store.set('tank',tank)}
+ draw();
+}
+function draw(){
+ const c=trip.L*cfg.price;
+ $('cost').textContent=fr(c,2)+' €';$('litres').textContent=fr(trip.L,2);$('km').textContent=fr(trip.km,1);
+ $('speed').textContent=live.v==null?'—':fr(live.v,0);
+ const roll=live.v!=null&&live.v>=8;
+ $('instU').textContent=roll?'L/100 instantané':'L/h instantané';
+ $('inst').textContent=live.lh==null?'—':fr(roll?live.lh/live.v*100:live.lh,1);
+ $('avg').textContent=trip.km>=.3?fr(trip.L/trip.km*100,1):'—';
+ $('ckm').textContent=trip.km>=.3?fr(c/trip.km*100,2):'—';
+ $('tank').textContent=fr(tank*cfg.factor,2);
+}
+function drawTrips(){
+ const box=$('trips');box.textContent='';
+ if(!trips.length){box.textContent='Aucun trajet pour l\'instant.';return}
+ for(const t of trips){const d=document.createElement('div');d.className='trip';
+  const a=document.createElement('span'),b=document.createElement('b');
+  a.textContent=new Date(t.start).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · '+fr(t.km,1)+' km · '+fr(t.L,2)+' L'+(t.est?' (estimé)':'');
+  b.textContent=fr(t.L*t.price,2)+' €';d.append(a,b);box.append(d)}
+}
+
+/* ---------- Lecteur ELM327 en BLE ---------- */
+const SERVICES=['0000fff0-0000-1000-8000-00805f9b34fb','0000ffe0-0000-1000-8000-00805f9b34fb','000018f0-0000-1000-8000-00805f9b34fb','e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+class Elm{
+ constructor(){this.buf='';this.wait=null;this.chain=Promise.resolve()}
+ async open(){
+  this.dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+  this.dev.addEventListener('gattserverdisconnected',()=>{if(elm===this)stop('Lecteur déconnecté. Le trajet est conservé.','bad')});
+  const g=await this.dev.gatt.connect();
+  for(const id of SERVICES){
+   let chars;try{chars=await(await g.getPrimaryService(id)).getCharacteristics()}catch{continue}
+   const n=chars.find(c=>c.properties.notify||c.properties.indicate),w=chars.find(c=>c!==n&&(c.properties.write||c.properties.writeWithoutResponse))||chars.find(c=>c.properties.write||c.properties.writeWithoutResponse);
+   if(n&&w){this.w=w;await n.startNotifications();n.addEventListener('characteristicvaluechanged',e=>this.rx(new TextDecoder().decode(e.target.value)));log('Service '+id.slice(4,8));return}
+  }
+  throw Error('Lecteur non reconnu (service BLE inconnu)');
+ }
+ rx(s){this.buf+=s.replace(/\0/g,'');if(this.buf.includes('>')&&this.wait){const r=this.buf,w=this.wait;this.buf='';this.wait=null;w(r)}}
+ cmd(c,ms=3000){const p=this.chain.then(()=>this.send(c,ms));this.chain=p.catch(()=>{});return p}
+ async send(c,ms){
+  this.buf='';let to;
+  const r=new Promise((ok,ko)=>{this.wait=ok;to=setTimeout(()=>{this.wait=null;ko(Error('Pas de réponse à '+c))},ms)});
+  r.catch(()=>{});
+  try{const d=new TextEncoder().encode(c+'\r');
+   if(this.w.properties.writeWithoutResponse&&this.w.writeValueWithoutResponse)await this.w.writeValueWithoutResponse(d);
+   else if(this.w.writeValueWithResponse)await this.w.writeValueWithResponse(d);else await this.w.writeValue(d);
+   const x=await r;log(c+' → '+x.replace(/[\r\n>]+/g,' ').trim());return x}
+  finally{clearTimeout(to)}
+ }
+ async pid(req){return Core.bytes(await this.cmd(req),Core.prefix(req))}
+ close(){try{this.dev.gatt.disconnect()}catch{}}
+}
+async function openSession(){
+ if(cfg.mode!=='custom')return;
+ if(!/^7[0-9A-F]{2}$/i.test(cfg.header))throw Error('Adresse du calculateur invalide');
+ await elm.cmd('ATSH'+cfg.header);
+ if(cfg.session){if(!/^10[0-9A-F]{2}$/i.test(cfg.session))throw Error('Session : seule une requête 10xx est acceptée');await elm.cmd(cfg.session)}
+}
+async function readCustom(rpm){
+ if(!Core.safe(cfg.req))throw Error('Requête 21xx ou 22xxxx attendue');
+ const b=await elm.pid(cfg.req);if(!b)return null;
+ return Core.toLh(Core.formula(cfg.formula,b),cfg.unit,rpm,cfg.cyl,cfg.fuel);
+}
+async function readFuel(rpm,v){
+ if(cfg.mode==='avg')return v==null?null:{lh:cfg.avgL*v/100,est:true};
+ let x=null;
+ if(cfg.mode==='custom')x=await readCustom(rpm);
+ else if(pids.has(0x5E)){const b=await elm.pid('015E');x=b&&b.length>1?(b[0]*256+b[1])/20:null}
+ else if(cfg.fuel==='essence'&&pids.has(0x10)){const b=await elm.pid('0110');x=b&&b.length>1?(b[0]*256+b[1])/100/14.7*3600/745:null}
+ if(x==null)return null;
+ return{lh:(rpm===0?0:Math.max(0,x))*cfg.factor,est:false};
+}
+async function connect(){
+ if(running)return stop('Déconnecté');
+ const id=++runId;
+ try{
+  status('Choisis ton lecteur…');elm=new Elm();await elm.open();status('Dialogue avec la voiture…');
+  try{await elm.cmd('ATZ',5000)}catch{}
+  for(const c of['ATE0','ATL0','ATS0','ATH0','ATSP0'])await elm.cmd(c);
+  const r=await elm.cmd('0100',15000);pids=Core.supported(r,0);
+  if(!pids.size)throw Error('La voiture ne répond pas : mets le contact');
+  for(const b of[0x20,0x40])if(pids.has(b))for(const p of Core.supported(await elm.cmd('01'+b.toString(16)),b))pids.add(p);
+  await openSession();
+  if(id!==runId)return;
+  running='obd';last=null;$('connect').textContent='Déconnecter';wake();
+  loop(id);
+ }catch(e){if(id===runId){const m=e.name==='NotFoundError'?'Aucun lecteur choisi':e.message;stop(m,'bad')}}
+}
+async function loop(id){
+ let bad=0;
+ while(id===runId){
+  try{
+   const s=await elm.pid('010D'),r=await elm.pid('010C');
+   const v=s?.length?s[0]:null,rpm=r?.length>1?(r[0]*256+r[1])/4:null;
+   const f=rpm==null&&cfg.mode!=='avg'?null:await readFuel(rpm,v);
+   if(id!==runId)return;
+   sample(v,f?f.lh:null,f?.est);
+   if(v==null&&rpm==null)bad++;else bad=0;
+   if(bad)status('La voiture ne répond plus','bad');
+   else if(!f){status('Connecté, mais débit carburant indisponible : voir Réglages','bad');if(cfg.mode==='custom'&&cfg.session)await openSession()}
+   else status(f.est?'Connecté — carburant estimé':'Connecté — carburant mesuré','ok');
+   $('source').textContent=f?.est?'Coût estimé du trajet':'Coût du trajet';
+  }catch(e){if(id!==runId)return;log(e.message);status(e.message,'bad');live={v:null,lh:null};draw();await new Promise(r=>setTimeout(r,700))}
+  await new Promise(r=>setTimeout(r,120));
+ }
+}
+function stop(msg,c=''){
+ runId++;const was=running;running=null;last=null;live={v:null,lh:null};
+ const e=elm;elm=null;if(e)e.close();
+ if(was==='demo')trip=store.get('trip',null)||fresh();
+ if(was==='obd'){store.set('trip',trip);store.set('tank',tank)}
+ $('connect').textContent='Connecter';$('demo').textContent='Mode démo';$('source').textContent='Coût du trajet';
+ lock?.release().catch(()=>{});lock=null;status(msg,c);draw();
+}
+async function wake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running)wake()});
+
+/* ---------- Démo ---------- */
+function demo(){
+ if(running==='demo')return stop('Démo arrêtée');
+ if(running)stop('');
+ const id=++runId;running='demo';trip=fresh();last=null;$('demo').textContent='Arrêter la démo';
+ status('Démo — valeurs simulées','ok');const t0=performance.now();
+ const tick=()=>{if(id!==runId)return;const t=(performance.now()-t0)/1000;
+  const v=Math.max(0,Math.min(88,t*9))+(t>10?Math.sin(t/6)*14:0);
+  sample(v,t<9?.6+t*1.1:Math.max(.3,4.3+Math.cos(t/6)*3.4),false);setTimeout(tick,250)};tick();
+}
+
+/* ---------- Interface ---------- */
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>{x.setAttribute('aria-selected',x===b);$(x.dataset.tab).hidden=x!==b});drawTrips()});
+function modeUI(){$('customBox').hidden=cfg.mode!=='custom';$('avgBox').hidden=cfg.mode!=='avg'}
+const NUMS=['price','cyl','avgL','factor'];
+for(const k of[...NUMS,'fuel','mode','header','session','req','formula','unit']){
+ const show=()=>{$(k).value=NUMS.includes(k)?String(cfg[k]).replace('.',','):cfg[k]};show();
+ $(k).addEventListener('change',async()=>{
+  if(NUMS.includes(k)){const n=Core.num($(k).value);if(!(n>0)){show();return}cfg[k]=n}
+  else cfg[k]=['header','session','req'].includes(k)?$(k).value.replace(/\s/g,'').toUpperCase():$(k).value;
+  show();store.set('cfg',cfg);modeUI();draw();
+  if(elm&&running==='obd'&&['mode','header','session'].includes(k))try{await openSession()}catch(e){status(e.message,'bad')}
+ });
+}
+$('connect').onclick=connect;$('demo').onclick=demo;
+$('finish').onclick=()=>{
+ if(running==='demo'){stop('Démo arrêtée, rien n\'est enregistré');return}
+ if(trip.km<.1&&trip.L<.01){status('Trajet trop court pour être enregistré');return}
+ trips.unshift({...trip,price:cfg.price});trips=trips.slice(0,200);trip=fresh();last=null;
+ store.set('trips',trips);store.set('trip',trip);draw();status('Trajet enregistré','ok')};
+let armed=0;$('clear').onclick=()=>{if(Date.now()-armed>4000){armed=Date.now();$('clear').textContent='Appuie encore pour tout effacer';setTimeout(()=>$('clear').textContent='Effacer l\'historique',4000);return}trips=[];store.set('trips',trips);drawTrips()};
+$('resetTank').onclick=()=>{tank=0;store.set('tank',0);draw();status('Compteur du plein remis à zéro','ok')};
+$('calib').onclick=()=>{
+ const p=Core.num($('pump').value);
+ if(!(p>0)||tank<5){status('Il faut au moins 5 L mesurés depuis le dernier plein','bad');return}
+ const f=p/tank;if(f<.5||f>2){status('Écart trop grand : vérifie la formule ou les litres saisis','bad');return}
+ cfg.factor=Math.round(f*1000)/1000;$('factor').value=String(cfg.factor).replace('.',',');store.set('cfg',cfg);tank=0;store.set('tank',0);$('pump').value='';draw();status('Calibré : facteur '+fr(cfg.factor,3),'ok')};
+$('test').onclick=async()=>{const o=$('testOut');
+ if(!elm||running!=='obd'){o.textContent='Connecte d\'abord le lecteur.';return}
+ try{if(!Core.safe(cfg.req))throw Error('Requête 21xx ou 22xxxx attendue');await openSession();
+  const raw=await elm.cmd(cfg.req),b=Core.bytes(raw,Core.prefix(cfg.req));
+  o.textContent='Réponse : '+raw.replace(/[\r\n>]+/g,' ').trim();
+  if(b){o.textContent+='\nOctets : '+b.map((x,i)=>(i<26?String.fromCharCode(65+i):'#'+(i+1))+'='+x).join(' ');if(cfg.formula)o.textContent+='\nRésultat : '+fr(Core.formula(cfg.formula,b),2)}
+ }catch(e){o.textContent+='\n'+e.message}};
+if(!navigator.bluetooth){$('connect').disabled=true;$('nobt').hidden=false}
+modeUI();draw();drawTrips();
+</script>
+</body>
+</html>
